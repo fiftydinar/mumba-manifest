@@ -1,0 +1,39 @@
+diff --git a/private/genfs_contexts b/private/genfs_contexts
+index e25bb9b31..be98fe207 100644
+--- a/private/genfs_contexts
++++ b/private/genfs_contexts
+@@ -355,3 +355,4 @@ genfscon bpf /netd_shared u:object_r:fs_bpf_netd_shared:s0
+ genfscon bpf /tethering u:object_r:fs_bpf_tethering:s0
+ genfscon bpf /vendor u:object_r:fs_bpf_vendor:s0
+ genfscon bpf /uprobestats u:object_r:fs_bpf_uprobestats:s0
++genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-05/c42d000.qcom,spmi:qcom,pm6150l@5:qcom,leds@d300/leds u:object_r:sysfs_mumba_torch:s0
+diff --git a/private/mumba_flashlight.te b/private/mumba_flashlight.te
+new file mode 100644
+index 000000000..2d4fe7e69
+--- /dev/null
++++ b/private/mumba_flashlight.te
+@@ -0,0 +1,13 @@
++# Torch LED used by SystemUI for adjustable flashlight brightness.
++type sysfs_mumba_torch, fs_type, sysfs_type;
++
++# SystemUI cannot write the root-only LED sysfs nodes directly, so it requests a
++# torch current through this property. init performs the actual writes.
++type mumba_torch_prop, property_type, system_property_type;
++
++set_prop(platform_app, mumba_torch_prop)
++get_prop(init, mumba_torch_prop)
++set_prop(shell, mumba_torch_prop)
++
++allow init sysfs_mumba_torch:dir search;
++allow init sysfs_mumba_torch:file rw_file_perms;
+diff --git a/private/property_contexts b/private/property_contexts
+index b325c2ff0..9fe9c6aa4 100644
+--- a/private/property_contexts
++++ b/private/property_contexts
+@@ -1904,3 +1904,6 @@ ro.arm64.memtag.bootctl_supported u:object_r:arm64_memtag_bootctl_prop:s0 exact
+ 
+ # Wallet properties
+ ro.gms.wallet.se_capability u:object_r:wallet_prop:s0 exact int
++
++# mumba torch strength (SystemUI -> init)
++sys.mumba.torch u:object_r:mumba_torch_prop:s0

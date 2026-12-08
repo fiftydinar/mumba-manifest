@@ -1,0 +1,23 @@
+diff --git a/sdk/src/java/lineageos/providers/LineageSettings.java b/sdk/src/java/lineageos/providers/LineageSettings.java
+index f52b4220..fcba655a 100644
+--- a/sdk/src/java/lineageos/providers/LineageSettings.java
++++ b/sdk/src/java/lineageos/providers/LineageSettings.java
+@@ -2714,6 +2714,18 @@ public final class LineageSettings {
+          */
+         public static final String POWER_MENU_ACTIONS = "power_menu_actions";
+ 
++        /**
++         * Whether to allow taking screenshots of windows that set FLAG_SECURE.
++         * @hide
++         */
++        public static final String SCREENSHOT_SECURE_WINDOWS = "screenshot_secure_windows";
++
++        /**
++         * Per-app peak refresh rate overrides, formatted as "package=rate|package=rate".
++         * @hide
++         */
++        public static final String APP_REFRESH_RATE = "app_refresh_rate";
++
+         /**
+          * Whether to show the brightness slider in quick settings panel.
+          * @hide

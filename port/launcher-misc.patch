@@ -1,0 +1,273 @@
+diff --git a/quickstep/AndroidManifest.xml b/quickstep/AndroidManifest.xml
+index 0dd735eea7..1bcef8c1d2 100644
+--- a/quickstep/AndroidManifest.xml
++++ b/quickstep/AndroidManifest.xml
+@@ -28,6 +28,7 @@
+     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+     <uses-permission android:name="android.permission.START_TASKS_FROM_RECENTS"/>
+     <uses-permission android:name="android.permission.REMOVE_TASKS"/>
++    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES"/>
+     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+     <uses-permission android:name="android.permission.MANAGE_ACTIVITY_TASKS"/>
+     <uses-permission android:name="android.permission.INTERNAL_SYSTEM_WINDOW"/>
+diff --git a/quickstep/res/values/strings.xml b/quickstep/res/values/strings.xml
+index ce599f603f..76c2b0d66b 100644
+--- a/quickstep/res/values/strings.xml
++++ b/quickstep/res/values/strings.xml
+@@ -32,6 +32,7 @@
+     <string name="recent_task_option_external_display">Move to external display</string>
+     <!-- Title and content description for an option to remove the task [CHAR LIMIT=30] -->
+     <string name="recent_task_option_remove_task">Clear</string>
++    <string name="recent_task_option_kill">Kill</string>
+ 
+     <!-- Title and content description for Desktop tile in Recents screen that contains apps opened inside desktop windowing mode [CHAR LIMIT=NONE] -->
+     <string name="recent_task_desktop">Desktop</string>
+diff --git a/quickstep/src/com/android/launcher3/taskbar/NavbarButtonsViewController.java b/quickstep/src/com/android/launcher3/taskbar/NavbarButtonsViewController.java
+index bd2fe9a990..092aa6977a 100644
+--- a/quickstep/src/com/android/launcher3/taskbar/NavbarButtonsViewController.java
++++ b/quickstep/src/com/android/launcher3/taskbar/NavbarButtonsViewController.java
+@@ -250,6 +250,7 @@ public class NavbarButtonsViewController implements TaskbarControllers.LoggableT
+     private MultiValueAlpha mHomeButtonAlpha;
+     private FloatingRotationButton mFloatingRotationButton;
+     private ImageView mImeSwitcherButton;
++    private boolean mHideImeNavButtons;
+ 
+     // Variables for moving nav buttons to a separate window above IME
+     private boolean mAreNavButtonsInSeparateWindow = false;
+@@ -586,6 +587,15 @@ public class NavbarButtonsViewController implements TaskbarControllers.LoggableT
+         boolean isHomeDisabled = (sysUiStateFlags & SYSUI_STATE_HOME_DISABLED) != 0;
+         boolean isRecentsDisabled = (sysUiStateFlags & SYSUI_STATE_OVERVIEW_DISABLED) != 0;
+         boolean isBackDisabled = (sysUiStateFlags & SYSUI_STATE_BACK_DISABLED) != 0;
++        mHideImeNavButtons = Settings.Secure.getInt(
++                mContext.getContentResolver(),
++                Settings.Secure.HIDE_IME_NAV_BUTTONS, 0) != 0;
++        if (mHideImeNavButtons) {
++            isImeSwitcherButtonVisible = false;
++            if (isBackDismissIme) {
++                isBackDisabled = true;
++            }
++        }
+         long shadeExpandedFlags = SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED
+                 | SYSUI_STATE_QUICK_SETTINGS_EXPANDED;
+         boolean isNotificationShadeExpanded = (sysUiStateFlags & shadeExpandedFlags) != 0;
+diff --git a/quickstep/src/com/android/quickstep/TaskViewShortFactory.kt b/quickstep/src/com/android/quickstep/TaskViewShortFactory.kt
+index fed21e5e27..4355d6869e 100644
+--- a/quickstep/src/com/android/quickstep/TaskViewShortFactory.kt
++++ b/quickstep/src/com/android/quickstep/TaskViewShortFactory.kt
+@@ -16,6 +16,7 @@
+ 
+ package com.android.quickstep
+ 
++import android.app.ActivityManager
+ import android.view.View
+ import com.android.launcher3.R
+ import com.android.launcher3.logging.StatsLogManager.LauncherEvent
+@@ -57,7 +58,16 @@ interface TaskViewShortFactory {
+         ) {
+         override fun onClick(view: View) {
+             val recentsView = taskView.recentsView ?: return
++            val packageName = taskView.itemInfo?.targetPackage
+             dismissTaskMenuView()
++            if (packageName != null) {
++                try {
++                    view.context.getSystemService(ActivityManager::class.java)
++                            ?.forceStopPackage(packageName)
++                } catch (e: SecurityException) {
++                    // The platform did not grant FORCE_STOP_PACKAGES; just close the task.
++                }
++            }
+             recentsView.dismissTaskView(taskView, true, true)
+             mTarget.statsLogManager
+                 .logger()
+@@ -88,7 +98,7 @@ interface TaskViewShortFactory {
+                     return listOf<SystemShortcut<ActivityContext>>(
+                         RemoveTaskSystemShortcut(
+                             R.drawable.ic_remove_task_option,
+-                            R.string.recent_task_option_remove_task,
++                            R.string.recent_task_option_kill,
+                             container,
+                             taskView,
+                         )
+diff --git a/res/values/lineage_strings.xml b/res/values/lineage_strings.xml
+index c6f8f2e70f..c7610f046a 100644
+--- a/res/values/lineage_strings.xml
++++ b/res/values/lineage_strings.xml
+@@ -47,6 +47,14 @@
+     <string name="drawer_open_keyboard_title">Swipe to start search</string>
+     <string name="drawer_open_keyboard_summary">Open keyboard whenever app drawer becomes visible</string>
+ 
++    <!-- Icon size -->
++    <string name="pref_icon_size_scale_title">Icon and label size</string>
++    <string name="pref_icon_size_scale_summary">Scale home screen icons, labels and all apps icons</string>
++
++    <!-- Hotseat bottom margin -->
++    <string name="pref_hotseat_bottom_space_title">Reserve space below the dock</string>
++    <string name="pref_hotseat_bottom_space_summary">Keep the extra gap between the dock and the navigation bar. Turn off to remove it</string>
++
+     <!-- Sleep gesture -->
+     <string name="pref_sleep_gesture_title">Double tap to sleep</string>
+     <string name="pref_sleep_gesture_summary">Double tap empty space on home screen to turn off the screen</string>
+diff --git a/res/xml/launcher_preferences.xml b/res/xml/launcher_preferences.xml
+index c5a1420c39..99e73518c5 100644
+--- a/res/xml/launcher_preferences.xml
++++ b/res/xml/launcher_preferences.xml
+@@ -16,6 +16,7 @@
+ 
+ <androidx.preference.PreferenceScreen
+     xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
+     xmlns:launcher="http://schemas.android.com/apk/res-auto">
+ 
+     <SwitchPreferenceCompat
+@@ -98,6 +99,22 @@
+         android:defaultValue="false"
+         android:persistent="true" />
+ 
++    <androidx.preference.SeekBarPreference
++        android:key="pref_icon_size_scale"
++        android:title="@string/pref_icon_size_scale_title"
++        android:summary="@string/pref_icon_size_scale_summary"
++        android:defaultValue="100"
++        android:max="130"
++        app:min="70"
++        app:showSeekBarValue="true" />
++
++    <SwitchPreferenceCompat
++        android:key="pref_hotseat_bottom_space"
++        android:title="@string/pref_hotseat_bottom_space_title"
++        android:summary="@string/pref_hotseat_bottom_space_summary"
++        android:defaultValue="true"
++        android:persistent="true" />
++
+     <SwitchPreferenceCompat
+         android:key="pref_desktop_show_labels"
+         android:title="@string/desktop_show_labels"
+diff --git a/src/com/android/launcher3/DeviceProfile.java b/src/com/android/launcher3/DeviceProfile.java
+index ce25f40ce6..db65d8bb5d 100644
+--- a/src/com/android/launcher3/DeviceProfile.java
++++ b/src/com/android/launcher3/DeviceProfile.java
+@@ -399,6 +399,9 @@ public class DeviceProfile {
+             } else {
+                 hotseatBarBottomSpacePx = hotseatBarBottomSpace;
+             }
++            if (!LauncherPrefs.get(context).get(LauncherPrefs.HOTSEAT_BOTTOM_SPACE)) {
++                hotseatBarBottomSpacePx = 0;
++            }
+         }
+ 
+         if (mIsResponsiveGrid) {
+@@ -689,6 +692,9 @@ public class DeviceProfile {
+                     + getHotseatProfile().getQsbVisualHeight()
+                     + hotseatBarBottomSpacePx;
+         }
++        // The hotseat bar must be at least as tall as a hotseat cell, otherwise the
++        // overlapping icons get clipped at the bottom of the screen.
++        hotseatBarSizePx = Math.max(hotseatBarSizePx, hotseatCellHeightPx);
+     }
+ 
+     /**
+diff --git a/src/com/android/launcher3/InvariantDeviceProfile.java b/src/com/android/launcher3/InvariantDeviceProfile.java
+index b1e32f450d..03c3bf074a 100644
+--- a/src/com/android/launcher3/InvariantDeviceProfile.java
++++ b/src/com/android/launcher3/InvariantDeviceProfile.java
+@@ -26,6 +26,8 @@ import static com.android.launcher3.LauncherPrefs.DRAWER_OPEN_KEYBOARD;
+ import static com.android.launcher3.LauncherPrefs.ENABLE_TWOLINE_ALLAPPS_TOGGLE;
+ import static com.android.launcher3.LauncherPrefs.FIXED_LANDSCAPE_MODE;
+ import static com.android.launcher3.LauncherPrefs.GRID_NAME;
++import static com.android.launcher3.LauncherPrefs.HOTSEAT_BOTTOM_SPACE;
++import static com.android.launcher3.LauncherPrefs.ICON_SIZE_SCALE;
+ import static com.android.launcher3.LauncherPrefs.NON_FIXED_LANDSCAPE_GRID_NAME;
+ import static com.android.launcher3.LauncherPrefs.SHOW_DESKTOP_LABELS;
+ import static com.android.launcher3.LauncherPrefs.SHOW_DRAWER_LABELS;
+@@ -326,13 +328,17 @@ public class InvariantDeviceProfile {
+             } else if (ALLAPPS_THEMED_ICONS.getSharedPrefKey().equals(key) ||
+                     DRAWER_OPEN_KEYBOARD.getSharedPrefKey().equals(key) ||
+                     SHOW_DESKTOP_LABELS.getSharedPrefKey().equals(key) ||
+-                    SHOW_DRAWER_LABELS.getSharedPrefKey().equals(key)) {
++                    SHOW_DRAWER_LABELS.getSharedPrefKey().equals(key) ||
++                    ICON_SIZE_SCALE.getSharedPrefKey().equals(key) ||
++                    HOTSEAT_BOTTOM_SPACE.getSharedPrefKey().equals(key)) {
+                 onConfigChanged();
+             }
+         };
+-        prefs.addListener(prefListener, FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE);
++        prefs.addListener(prefListener, FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE,
++                ICON_SIZE_SCALE, HOTSEAT_BOTTOM_SPACE);
+         lifeCycle.addCloseable(() -> prefs.removeListener(prefListener,
+-                FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE));
++                FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE,
++                ICON_SIZE_SCALE, HOTSEAT_BOTTOM_SPACE));
+ 
+         SimpleBroadcastReceiver localeReceiver = new SimpleBroadcastReceiver(context,
+                 mMainExecutor, i -> onConfigChanged());
+@@ -433,7 +439,7 @@ public class InvariantDeviceProfile {
+ 
+         inlineNavButtonsEndSpacing = closestProfile.inlineNavButtonsEndSpacing;
+ 
+-        iconSize = displayOption.iconSizes;
++        iconSize = displayOption.iconSizes.clone();
+         float maxIconSize = iconSize[0];
+         for (int i = 1; i < iconSize.length; i++) {
+             maxIconSize = Math.max(maxIconSize, iconSize[i]);
+@@ -442,7 +448,7 @@ public class InvariantDeviceProfile {
+ 
+         fillResIconDpi = getLauncherIconDensity(iconBitmapSize);
+ 
+-        iconTextSize = displayOption.textSizes;
++        iconTextSize = displayOption.textSizes.clone();
+ 
+         minCellSize = displayOption.minCellSize;
+ 
+@@ -465,12 +471,12 @@ public class InvariantDeviceProfile {
+ 
+         allAppsCellSize = displayOption.allAppsCellSize;
+         allAppsBorderSpaces = displayOption.allAppsBorderSpaces;
+-        allAppsIconSize = displayOption.allAppsIconSizes;
+-        allAppsIconTextSize = displayOption.allAppsIconTextSizes;
++        allAppsIconSize = displayOption.allAppsIconSizes.clone();
++        allAppsIconTextSize = displayOption.allAppsIconTextSizes.clone();
+ 
+         inlineQsb = closestProfile.inlineQsb;
+ 
+-        transientTaskbarIconSize = displayOption.transientTaskbarIconSize;
++        transientTaskbarIconSize = displayOption.transientTaskbarIconSize.clone();
+ 
+         startAlignTaskbar = displayOption.startAlignTaskbar;
+ 
+@@ -481,6 +487,23 @@ public class InvariantDeviceProfile {
+         // Supported overrides: numRows, numColumns, iconSize
+         applyPartnerDeviceProfileOverrides(context, metrics);
+ 
++        final float iconScale = mPrefs.get(ICON_SIZE_SCALE) / 100f;
++        if (iconScale != 1f) {
++            for (int i = 0; i < iconSize.length; i++) {
++                iconSize[i] *= iconScale;
++                iconTextSize[i] *= iconScale;
++                allAppsIconSize[i] *= iconScale;
++                allAppsIconTextSize[i] *= iconScale;
++                transientTaskbarIconSize[i] *= iconScale;
++            }
++            float scaledMaxIconSize = iconSize[0];
++            for (int i = 1; i < iconSize.length; i++) {
++                scaledMaxIconSize = Math.max(scaledMaxIconSize, iconSize[i]);
++            }
++            iconBitmapSize = ResourceUtils.pxFromDp(scaledMaxIconSize, metrics);
++            fillResIconDpi = getLauncherIconDensity(iconBitmapSize);
++        }
++
+         final List<DeviceProfile> localSupportedProfiles = new ArrayList<>();
+         defaultWallpaperSize = new Point(displayInfo.currentSize);
+         SparseArray<DotRenderer> dotRendererCache = new SparseArray<>();
+diff --git a/src/com/android/launcher3/LauncherPrefs.kt b/src/com/android/launcher3/LauncherPrefs.kt
+index 0295ae75d9..94aa43343e 100644
+--- a/src/com/android/launcher3/LauncherPrefs.kt
++++ b/src/com/android/launcher3/LauncherPrefs.kt
+@@ -254,6 +254,8 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
+         @JvmField val SHOW_DESKTOP_LABELS = backedUpItem("pref_desktop_show_labels", true)
+         @JvmField val SHOW_DRAWER_LABELS = backedUpItem("pref_drawer_show_labels", true)
+         @JvmField val SLEEP_GESTURE = backedUpItem("pref_sleep_gesture", false)
++        @JvmField val ICON_SIZE_SCALE = backedUpItem("pref_icon_size_scale", 100)
++        @JvmField val HOTSEAT_BOTTOM_SPACE = backedUpItem("pref_hotseat_bottom_space", true)
+         @JvmField
+         val PROMISE_ICON_IDS = nonRestorableItem(InstallSessionHelper.PROMISE_ICON_IDS, "")
+         @JvmField val WORK_EDU_STEP = backedUpItem("showed_work_profile_edu", 0)

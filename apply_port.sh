@@ -20,6 +20,15 @@ declare -A PATCH_TREE=(
   [edge-long-swipe-sdk]="lineage-sdk"
   [edge-long-swipe-pwm]="frameworks/base"
   [edge-long-swipe-parts]="packages/apps/LineageParts"
+  [misc-lineage-sdk]="lineage-sdk"
+  [misc-frameworks-base]="frameworks/base"
+  [misc-lineageparts]="packages/apps/LineageParts"
+  [misc-settings-app]="packages/apps/Settings"
+  [launcher-misc]="packages/apps/Launcher3"
+  [keyboard-misc]="packages/inputmethods/LatinIME"
+  [flashlight-sepolicy]="system/sepolicy"
+  [flashlight-init]="system/core"
+  [flashlight-kernel]="kernel/motorola/sm6435"
   [wifi-no-bridged-softap]="device/motorola/mumba"
   [wifi-scc-indoor]="vendor/motorola/mumba"
   [vendor-mumba]="vendor/motorola/mumba"
@@ -47,7 +56,7 @@ declare -A PATCH_TREE=(
 PORT_STATE_DIR="$PWD/.repo/local_manifests/mumba-port-state"
 mkdir -p "$PORT_STATE_DIR"
 
-for name in device-mumba device-mumba-statusbar-vintf device-mumba-ese-init device-mumba-gapps mumba-ota-updater updater-links mumba-refresh-defaults speaker-eq-device display-srgb-device settings-provider-refresh-defaults dt2s-motion-wake edge-long-swipe-sdk edge-long-swipe-pwm edge-long-swipe-parts wifi-no-bridged-softap wifi-scc-indoor vendor-mumba speaker-eq-vendor openeuicc-deps openeuicc-app openeuicc-hide-launcher settings-euicc-hardware-detection display-srgb-settings uiccslot-physical-removable dialer-autorecord dialer-clear-calllog secure-element-bounded-wait perfd-client audio-kernel audiomanifest speaker-eq-audio speaker-eq-audioflinger adb-root-debug touch-kbuild display-refresh vendor-lineage-kernel-out; do
+for name in device-mumba device-mumba-statusbar-vintf device-mumba-ese-init device-mumba-gapps mumba-ota-updater updater-links mumba-refresh-defaults speaker-eq-device display-srgb-device settings-provider-refresh-defaults dt2s-motion-wake edge-long-swipe-sdk edge-long-swipe-pwm misc-frameworks-base edge-long-swipe-parts misc-lineage-sdk misc-lineageparts wifi-no-bridged-softap wifi-scc-indoor vendor-mumba speaker-eq-vendor openeuicc-deps openeuicc-app openeuicc-hide-launcher settings-euicc-hardware-detection display-srgb-settings misc-settings-app uiccslot-physical-removable dialer-autorecord dialer-clear-calllog secure-element-bounded-wait perfd-client audio-kernel audiomanifest speaker-eq-audio speaker-eq-audioflinger adb-root-debug touch-kbuild display-refresh vendor-lineage-kernel-out launcher-misc keyboard-misc flashlight-sepolicy flashlight-init flashlight-kernel; do
   patch="$SELF_DIR/port/$name.patch"
   tree="${PATCH_TREE[$name]}"
   if [ ! -f "$patch" ]; then

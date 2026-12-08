@@ -1,0 +1,434 @@
+diff --git a/java/res/values-sr/cm_strings.xml b/java/res/values-sr/cm_strings.xml
+index 7a2522885..2d079c374 100644
+--- a/java/res/values-sr/cm_strings.xml
++++ b/java/res/values-sr/cm_strings.xml
+@@ -16,4 +16,8 @@
+ <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+     <string name="subtype_no_language_bepo">Абецеда (Bépo)</string>
+     <string name="subtype_hu_ZZ">Мађарски (QWERTY)</string>
++    <string name="prefs_keyboard_bottom_padding_scale">Простор испод тастатуре</string>
++    <string name="prefs_keyboard_bottom_padding_scale_summary">Размера празног простора испод доњег реда тастера</string>
++    <string name="prefs_swipe_down_to_hide">Превуците надоле да сакријете тастатуру</string>
++    <string name="prefs_swipe_down_to_hide_summary">Сакријте тастатуру повлачењем надоле преко ње</string>
+ </resources>
+diff --git a/java/res/values/cm_strings.xml b/java/res/values/cm_strings.xml
+index f16112254..6e0f9e95e 100644
+--- a/java/res/values/cm_strings.xml
++++ b/java/res/values/cm_strings.xml
+@@ -31,6 +31,10 @@ disposition rather than other common dispositions for Latin languages. [CHAR LIM
+ 
+     <!-- Title of the settings for setting keyboard height -->
+     <string name="prefs_keyboard_height_scale">Keyboard height scale</string>
++    <string name="prefs_keyboard_bottom_padding_scale">Space below the keyboard</string>
++    <string name="prefs_keyboard_bottom_padding_scale_summary">Scale of the empty space below the bottom row of keys</string>
++    <string name="prefs_swipe_down_to_hide">Swipe down to hide keyboard</string>
++    <string name="prefs_swipe_down_to_hide_summary">Hide the keyboard by swiping down over it</string>
+ 
+     <!-- Preference item for enabling the number row -->
+     <string name="number_row">Number row</string>
+diff --git a/java/res/xml/prefs_screen_appearance.xml b/java/res/xml/prefs_screen_appearance.xml
+index 036b66553..87328deed 100644
+--- a/java/res/xml/prefs_screen_appearance.xml
++++ b/java/res/xml/prefs_screen_appearance.xml
+@@ -16,6 +16,7 @@
+ 
+ <PreferenceScreen
+     xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:latin="http://schemas.android.com/apk/res/com.android.inputmethod.latin"
+     android:key="screen_appearance"
+     android:title="@string/settings_screen_appearance">
+     <PreferenceScreen
+@@ -26,6 +27,27 @@
+         android:fragment="com.android.inputmethod.latin.settings.CustomInputStyleSettingsFragment"
+         android:key="custom_input_styles"
+         android:title="@string/custom_input_styles_title" />
++    <CheckBoxPreference
++        android:key="pref_show_language_switch_key"
++        android:title="@string/show_language_switch_key"
++        android:summary="@string/show_language_switch_key_summary"
++        android:defaultValue="true"
++        android:persistent="true" />
++
++    <com.android.inputmethod.latin.settings.SeekBarDialogPreference
++        android:key="pref_keyboard_bottom_padding_scale"
++        android:title="@string/prefs_keyboard_bottom_padding_scale"
++        android:summary="@string/prefs_keyboard_bottom_padding_scale_summary"
++        latin:minValue="0"
++        latin:maxValue="100" /> <!-- percentage -->
++
++    <CheckBoxPreference
++        android:key="pref_swipe_down_to_hide"
++        android:title="@string/prefs_swipe_down_to_hide"
++        android:summary="@string/prefs_swipe_down_to_hide_summary"
++        android:defaultValue="true"
++        android:persistent="true" />
++
+     <CheckBoxPreference
+         android:key="pref_split_keyboard"
+         android:title="@string/enable_split_keyboard"
+diff --git a/java/src/com/android/inputmethod/keyboard/KeyboardActionListener.java b/java/src/com/android/inputmethod/keyboard/KeyboardActionListener.java
+index 2c8b31590..012874a84 100644
+--- a/java/src/com/android/inputmethod/keyboard/KeyboardActionListener.java
++++ b/java/src/com/android/inputmethod/keyboard/KeyboardActionListener.java
+@@ -116,6 +116,11 @@ public interface KeyboardActionListener {
+      */
+     public void onBackspaceSlideFinished();
+ 
++    /**
++     * Called when the keyboard should be hidden, e.g. after a swipe-down gesture.
++     */
++    public void onHideKeyboard();
++
+     public static final KeyboardActionListener EMPTY_LISTENER = new Adapter();
+ 
+     public static class Adapter implements KeyboardActionListener {
+@@ -149,5 +154,7 @@ public interface KeyboardActionListener {
+         public void onBackspaceSlide(int steps) {}
+         @Override
+         public void onBackspaceSlideFinished() {}
++        @Override
++        public void onHideKeyboard() {}
+     }
+ }
+diff --git a/java/src/com/android/inputmethod/keyboard/KeyboardLayoutSet.java b/java/src/com/android/inputmethod/keyboard/KeyboardLayoutSet.java
+index e9b7628c5..b19d37942 100644
+--- a/java/src/com/android/inputmethod/keyboard/KeyboardLayoutSet.java
++++ b/java/src/com/android/inputmethod/keyboard/KeyboardLayoutSet.java
+@@ -133,6 +133,7 @@ public final class KeyboardLayoutSet {
+         // Indicates if split layout is actually enabled, taking into account
+         // whether the user has enabled it, and the keyboard layout supports it.
+         boolean mIsSplitLayoutEnabled;
++        float mBottomPaddingScale = 1.0f;
+         // Sparse array of KeyboardLayoutSet element parameters indexed by element's id.
+         final SparseArray<ElementParams> mKeyboardLayoutSetElementIdToParamsMap =
+                 new SparseArray<>();
+@@ -213,17 +214,22 @@ public final class KeyboardLayoutSet {
+ 
+     @Nonnull
+     private Keyboard getKeyboard(final ElementParams elementParams, final KeyboardId id) {
+-        final SoftReference<Keyboard> ref = sKeyboardCache.get(id);
+-        final Keyboard cachedKeyboard = (ref == null) ? null : ref.get();
+-        if (cachedKeyboard != null) {
+-            if (DEBUG_CACHE) {
+-                Log.d(TAG, "keyboard cache size=" + sKeyboardCache.size() + ": HIT  id=" + id);
++        final boolean cacheable = mParams.mBottomPaddingScale == 1.0f;
++        if (cacheable) {
++            final SoftReference<Keyboard> ref = sKeyboardCache.get(id);
++            final Keyboard cachedKeyboard = (ref == null) ? null : ref.get();
++            if (cachedKeyboard != null) {
++                if (DEBUG_CACHE) {
++                    Log.d(TAG, "keyboard cache size=" + sKeyboardCache.size() + ": HIT  id=" + id);
++                }
++                return cachedKeyboard;
+             }
+-            return cachedKeyboard;
+         }
+ 
++        final KeyboardParams keyboardParams = new KeyboardParams(sUniqueKeysCache);
++        keyboardParams.mBottomPaddingScale = mParams.mBottomPaddingScale;
+         final KeyboardBuilder<KeyboardParams> builder =
+-                new KeyboardBuilder<>(mContext, new KeyboardParams(sUniqueKeysCache));
++                new KeyboardBuilder<>(mContext, keyboardParams);
+         sUniqueKeysCache.setEnabled(id.isAlphabetKeyboard());
+         builder.setAllowRedundantMoreKes(elementParams.mAllowRedundantMoreKeys);
+         final int keyboardXmlId = elementParams.mKeyboardXmlId;
+@@ -233,7 +239,9 @@ public final class KeyboardLayoutSet {
+         }
+         builder.setProximityCharsCorrectionEnabled(elementParams.mProximityCharsCorrectionEnabled);
+         final Keyboard keyboard = builder.build();
+-        sKeyboardCache.put(id, new SoftReference<>(keyboard));
++        if (cacheable) {
++            sKeyboardCache.put(id, new SoftReference<>(keyboard));
++        }
+         if ((id.mElementId == KeyboardId.ELEMENT_ALPHABET
+                 || id.mElementId == KeyboardId.ELEMENT_ALPHABET_AUTOMATIC_SHIFTED)
+                 && !mParams.mIsSpellChecker) {
+@@ -247,8 +255,7 @@ public final class KeyboardLayoutSet {
+             }
+         }
+         if (DEBUG_CACHE) {
+-            Log.d(TAG, "keyboard cache size=" + sKeyboardCache.size() + ": "
+-                    + ((ref == null) ? "LOAD" : "GCed") + " id=" + id);
++            Log.d(TAG, "keyboard cache size=" + sKeyboardCache.size() + ": LOAD id=" + id);
+         }
+         return keyboard;
+     }
+@@ -297,6 +304,11 @@ public final class KeyboardLayoutSet {
+             return this;
+         }
+ 
++        public Builder setBottomPaddingScale(final float scale) {
++            mParams.mBottomPaddingScale = scale;
++            return this;
++        }
++
+         public Builder setSubtype(@Nonnull final RichInputMethodSubtype subtype) {
+             final boolean asciiCapable = InputMethodSubtypeCompatUtils.isAsciiCapable(subtype);
+             // TODO: Consolidate with {@link InputAttributes}.
+diff --git a/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java b/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
+index 0e813ae5c..b5079a864 100644
+--- a/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
++++ b/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
+@@ -125,6 +125,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+         final int keyboardWidth = ResourceUtils.getDefaultKeyboardWidth(mThemeContext);
+         final int keyboardHeight = ResourceUtils.getKeyboardHeight(res, settingsValues);
+         builder.setKeyboardGeometry(keyboardWidth, keyboardHeight);
++        builder.setBottomPaddingScale(settingsValues.mKeyboardBottomPaddingScale);
+         builder.setSubtype(mRichImm.getCurrentSubtype());
+         builder.setVoiceInputKeyEnabled(settingsValues.mShowsVoiceInputKey);
+         builder.setNumberRowEnabled(settingsValues.mShowNumberRow);
+@@ -165,6 +166,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+         final Keyboard oldKeyboard = keyboardView.getKeyboard();
+         final Keyboard newKeyboard = mKeyboardLayoutSet.getKeyboard(keyboardId);
+         keyboardView.setKeyboard(newKeyboard);
++        keyboardView.setSwipeDownToHide(currentSettingsValues.mSwipeDownToHide);
+         mCurrentInputView.setKeyboardTopPadding(newKeyboard.mTopPadding);
+         keyboardView.setKeyPreviewPopupEnabled(
+                 currentSettingsValues.mKeyPreviewPopupOn,
+diff --git a/java/src/com/android/inputmethod/keyboard/MainKeyboardView.java b/java/src/com/android/inputmethod/keyboard/MainKeyboardView.java
+index b51756a4c..18427f8fd 100644
+--- a/java/src/com/android/inputmethod/keyboard/MainKeyboardView.java
++++ b/java/src/com/android/inputmethod/keyboard/MainKeyboardView.java
+@@ -115,6 +115,10 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
+ 
+     /** Listener for {@link KeyboardActionListener}. */
+     private KeyboardActionListener mKeyboardActionListener;
++    private boolean mSwipeDownToHide;
++    private boolean mSwipeDownTracking;
++    private float mSwipeDownStartX;
++    private float mSwipeDownStartY;
+ 
+     /* Space key and its icon and background. */
+     private Key mSpaceKey;
+@@ -693,11 +697,38 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
+         return mTimerHandler.isInDoubleTapShiftKeyTimeout();
+     }
+ 
++    public void setSwipeDownToHide(final boolean enabled) {
++        mSwipeDownToHide = enabled;
++    }
++
+     @Override
+     public boolean onTouchEvent(final MotionEvent event) {
+         if (getKeyboard() == null) {
+             return false;
+         }
++        if (mSwipeDownToHide && mNonDistinctMultitouchHelper == null
++                && event.getPointerCount() == 1) {
++            final int action = event.getActionMasked();
++            if (action == MotionEvent.ACTION_DOWN) {
++                mSwipeDownStartX = event.getX();
++                mSwipeDownStartY = event.getY();
++                mSwipeDownTracking = true;
++            } else if (action == MotionEvent.ACTION_MOVE && mSwipeDownTracking) {
++                final float dy = event.getY() - mSwipeDownStartY;
++                final float dx = Math.abs(event.getX() - mSwipeDownStartX);
++                final float threshold = Math.max(getHeight() * 0.15f,
++                        getResources().getDisplayMetrics().density * 24);
++                if (dy > threshold && dx < dy * 0.7f) {
++                    mSwipeDownTracking = false;
++                    cancelAllOngoingEvents();
++                    mKeyboardActionListener.onHideKeyboard();
++                    return true;
++                }
++            } else if (action == MotionEvent.ACTION_UP
++                    || action == MotionEvent.ACTION_CANCEL) {
++                mSwipeDownTracking = false;
++            }
++        }
+         if (mNonDistinctMultitouchHelper != null) {
+             if (event.getPointerCount() > 1 && mTimerHandler.isInKeyRepeat()) {
+                 // Key repeating timer will be canceled if 2 or more keys are in action.
+diff --git a/java/src/com/android/inputmethod/keyboard/internal/KeyboardBuilder.java b/java/src/com/android/inputmethod/keyboard/internal/KeyboardBuilder.java
+index 35928d6c1..a8c8ee62a 100644
+--- a/java/src/com/android/inputmethod/keyboard/internal/KeyboardBuilder.java
++++ b/java/src/com/android/inputmethod/keyboard/internal/KeyboardBuilder.java
+@@ -247,8 +247,9 @@ public class KeyboardBuilder<KP extends KeyboardParams> {
+             params.mOccupiedWidth = width;
+             params.mTopPadding = (int)keyboardAttr.getFraction(
+                     R.styleable.Keyboard_keyboardTopPadding, height, height, 0);
+-            params.mBottomPadding = (int)keyboardAttr.getFraction(
+-                    R.styleable.Keyboard_keyboardBottomPadding, height, height, 0);
++            params.mBottomPadding = (int)(keyboardAttr.getFraction(
++                    R.styleable.Keyboard_keyboardBottomPadding, height, height, 0)
++                    * params.mBottomPaddingScale);
+             params.mLeftPadding = (int)keyboardAttr.getFraction(
+                     R.styleable.Keyboard_keyboardLeftPadding, width, width, 0);
+             params.mRightPadding = (int)keyboardAttr.getFraction(
+diff --git a/java/src/com/android/inputmethod/keyboard/internal/KeyboardParams.java b/java/src/com/android/inputmethod/keyboard/internal/KeyboardParams.java
+index 738d6a400..1a44e462a 100644
+--- a/java/src/com/android/inputmethod/keyboard/internal/KeyboardParams.java
++++ b/java/src/com/android/inputmethod/keyboard/internal/KeyboardParams.java
+@@ -46,6 +46,7 @@ public class KeyboardParams {
+ 
+     public int mTopPadding;
+     public int mBottomPadding;
++    public float mBottomPaddingScale = 1.0f;
+     public int mLeftPadding;
+     public int mRightPadding;
+ 
+diff --git a/java/src/com/android/inputmethod/latin/LatinIME.java b/java/src/com/android/inputmethod/latin/LatinIME.java
+index b6351a5c0..51d32a3b0 100644
+--- a/java/src/com/android/inputmethod/latin/LatinIME.java
++++ b/java/src/com/android/inputmethod/latin/LatinIME.java
+@@ -1506,6 +1506,11 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
+         getCurrentInputConnection().setSelection(newStart, newEnd);
+     }
+ 
++    @Override
++    public void onHideKeyboard() {
++        requestHideSelf(0);
++    }
++
+     @Override
+     public void onBackspaceSlideFinished() {
+         final int start = mInputLogic.mConnection.getExpectedSelectionStart();
+diff --git a/java/src/com/android/inputmethod/latin/settings/AppearanceSettingsFragment.java b/java/src/com/android/inputmethod/latin/settings/AppearanceSettingsFragment.java
+index 554edc85c..f686780b8 100644
+--- a/java/src/com/android/inputmethod/latin/settings/AppearanceSettingsFragment.java
++++ b/java/src/com/android/inputmethod/latin/settings/AppearanceSettingsFragment.java
+@@ -16,12 +16,15 @@
+ 
+ package com.android.inputmethod.latin.settings;
+ 
++import android.content.SharedPreferences;
+ import android.os.Bundle;
+ 
+ import com.android.inputmethod.latin.R;
+ import com.android.inputmethod.latin.common.Constants;
+ import com.android.inputmethod.latin.define.ProductionFlags;
+ 
++import java.util.Locale;
++
+ /**
+  * "Appearance" settings sub screen.
+  */
+@@ -30,6 +33,7 @@ public final class AppearanceSettingsFragment extends SubScreenFragment {
+     public void onCreate(final Bundle icicle) {
+         super.onCreate(icicle);
+         addPreferencesFromResource(R.xml.prefs_screen_appearance);
++        setupKeyboardBottomPadding(Settings.PREF_KEYBOARD_BOTTOM_PADDING_SCALE, 1.0f);
+         if (!ProductionFlags.IS_SPLIT_KEYBOARD_SUPPORTED ||
+                 Constants.isPhone(Settings.readScreenMetrics(getResources()))) {
+             removePreference(Settings.PREF_ENABLE_SPLIT_KEYBOARD);
+@@ -43,4 +47,52 @@ public final class AppearanceSettingsFragment extends SubScreenFragment {
+                 findPreference(Settings.PREF_CUSTOM_INPUT_STYLES));
+         ThemeSettingsFragment.updateKeyboardThemeSummary(findPreference(Settings.SCREEN_THEME));
+     }
++
++    private void setupKeyboardBottomPadding(final String prefKey, final float defaultValue) {
++        final SharedPreferences prefs = getSharedPreferences();
++        final SeekBarDialogPreference pref = (SeekBarDialogPreference) findPreference(prefKey);
++        if (pref == null) {
++            return;
++        }
++        pref.setInterface(new SeekBarDialogPreference.ValueProxy() {
++            private static final float PERCENTAGE_FLOAT = 100.0f;
++
++            private float getValueFromPercentage(final int percentage) {
++                return percentage / PERCENTAGE_FLOAT;
++            }
++
++            private int getPercentageFromValue(final float floatValue) {
++                return (int) (floatValue * PERCENTAGE_FLOAT);
++            }
++
++            @Override
++            public void writeValue(final int value, final String key) {
++                prefs.edit().putFloat(key, getValueFromPercentage(value)).apply();
++            }
++
++            @Override
++            public void writeDefaultValue(final String key) {
++                prefs.edit().remove(key).apply();
++            }
++
++            @Override
++            public int readValue(final String key) {
++                return getPercentageFromValue(Settings.readKeyboardBottomPaddingScale(
++                        prefs, defaultValue));
++            }
++
++            @Override
++            public int readDefaultValue(final String key) {
++                return getPercentageFromValue(defaultValue);
++            }
++
++            @Override
++            public String getValueText(final int value) {
++                return String.format(Locale.ROOT, "%d%%", value);
++            }
++
++            @Override
++            public void feedbackValue(final int value) {}
++        });
++    }
+ }
+diff --git a/java/src/com/android/inputmethod/latin/settings/Settings.java b/java/src/com/android/inputmethod/latin/settings/Settings.java
+index 2f7a3abc2..643310061 100644
+--- a/java/src/com/android/inputmethod/latin/settings/Settings.java
++++ b/java/src/com/android/inputmethod/latin/settings/Settings.java
+@@ -122,6 +122,13 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
+     // Keyboard height (moved from debug settings)
+     public static final String PREF_KEYBOARD_HEIGHT_SCALE = "pref_keyboard_height_scale";
+ 
++    // Scale of the empty space below the bottom keyboard row.
++    public static final String PREF_KEYBOARD_BOTTOM_PADDING_SCALE =
++            "pref_keyboard_bottom_padding_scale";
++
++    // Whether swiping down on the keyboard hides it.
++    public static final String PREF_SWIPE_DOWN_TO_HIDE = "pref_swipe_down_to_hide";
++
+     // Space bar trackpad slider
+     public static final String PREF_SPACE_TRACKPAD = "pref_space_trackpad";
+ 
+@@ -372,6 +379,17 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
+         return (percentage != UNDEFINED_PREFERENCE_VALUE_FLOAT) ? percentage : defaultValue;
+     }
+ 
++    public static float readKeyboardBottomPaddingScale(final SharedPreferences prefs,
++            final float defaultValue) {
++        final float percentage = prefs.getFloat(
++                PREF_KEYBOARD_BOTTOM_PADDING_SCALE, UNDEFINED_PREFERENCE_VALUE_FLOAT);
++        return (percentage != UNDEFINED_PREFERENCE_VALUE_FLOAT) ? percentage : defaultValue;
++    }
++
++    public static boolean readSwipeDownToHide(final SharedPreferences prefs) {
++        return prefs.getBoolean(PREF_SWIPE_DOWN_TO_HIDE, true);
++    }
++
+     public static boolean readSpaceTrackpadEnabled(final SharedPreferences prefs) {
+         return prefs.getBoolean(PREF_SPACE_TRACKPAD, true);
+     }
+diff --git a/java/src/com/android/inputmethod/latin/settings/SettingsValues.java b/java/src/com/android/inputmethod/latin/settings/SettingsValues.java
+index 854ffa863..1b1f6b707 100644
+--- a/java/src/com/android/inputmethod/latin/settings/SettingsValues.java
++++ b/java/src/com/android/inputmethod/latin/settings/SettingsValues.java
+@@ -115,6 +115,8 @@ public class SettingsValues {
+     public final boolean mIsInternal;
+     public final boolean mHasCustomKeyPreviewAnimationParams;
+     public final float mKeyboardHeightScale;
++    public final float mKeyboardBottomPaddingScale;
++    public final boolean mSwipeDownToHide;
+     public final int mKeyPreviewShowUpDuration;
+     public final int mKeyPreviewDismissDuration;
+     public final float mKeyPreviewShowUpStartXScale;
+@@ -151,8 +153,7 @@ public class SettingsValues {
+         mIncludesOtherImesInLanguageSwitchList = Settings.ENABLE_SHOW_LANGUAGE_SWITCH_KEY_SETTINGS
+                 ? prefs.getBoolean(Settings.PREF_INCLUDE_OTHER_IMES_IN_LANGUAGE_SWITCH_LIST, false)
+                 : true /* forcibly */;
+-        mShowsLanguageSwitchKey = Settings.ENABLE_SHOW_LANGUAGE_SWITCH_KEY_SETTINGS
+-                ? Settings.readShowsLanguageSwitchKey(prefs) : true /* forcibly */;
++        mShowsLanguageSwitchKey = Settings.readShowsLanguageSwitchKey(prefs);
+         mShowsEmojiKey = prefs.getBoolean(Settings.PREF_SHOW_EMOJI_KEY, false);
+         mUseContactsDict = prefs.getBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, true);
+         mUsePersonalizedDicts = prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, true);
+@@ -198,6 +199,8 @@ public class SettingsValues {
+         mHasCustomKeyPreviewAnimationParams = prefs.getBoolean(
+                 DebugSettings.PREF_HAS_CUSTOM_KEY_PREVIEW_ANIMATION_PARAMS, false);
+         mKeyboardHeightScale = Settings.readKeyboardHeight(prefs, DEFAULT_SIZE_SCALE);
++        mKeyboardBottomPaddingScale = Settings.readKeyboardBottomPaddingScale(prefs, 1.0f);
++        mSwipeDownToHide = Settings.readSwipeDownToHide(prefs);
+         mKeyPreviewShowUpDuration = Settings.readKeyPreviewAnimationDuration(
+                 prefs, DebugSettings.PREF_KEY_PREVIEW_SHOW_UP_DURATION,
+                 res.getInteger(R.integer.config_key_preview_show_up_duration));

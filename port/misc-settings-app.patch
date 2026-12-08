@@ -1,0 +1,14 @@
+diff --git a/res/xml/display_settings.xml b/res/xml/display_settings.xml
+index 05e7c2ab992..8edd4d9d61e 100644
+--- a/res/xml/display_settings.xml
++++ b/res/xml/display_settings.xml
+@@ -215,6 +215,9 @@
+             android:summary="@string/peak_refresh_rate_summary"
+             settings:controller="com.android.settings.display.PeakRefreshRatePreferenceController"/>
+ 
++        <lineageos.preference.LineagePartsPreference
++            android:key="app_refresh_rate" />
++
+         <SwitchPreferenceCompat
+             android:key="show_operator_name"
+             android:title="@string/show_operator_name_title"

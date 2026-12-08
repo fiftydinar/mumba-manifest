@@ -1,0 +1,521 @@
+diff --git a/core/java/android/inputmethodservice/NavigationBarController.java b/core/java/android/inputmethodservice/NavigationBarController.java
+index b7e6b6152172..d024a8e2bff5 100644
+--- a/core/java/android/inputmethodservice/NavigationBarController.java
++++ b/core/java/android/inputmethodservice/NavigationBarController.java
+@@ -32,6 +32,7 @@ import android.graphics.Rect;
+ import android.graphics.Region;
+ import android.inputmethodservice.navigationbar.NavigationBarFrame;
+ import android.inputmethodservice.navigationbar.NavigationBarView;
++import android.provider.Settings;
+ import android.view.Gravity;
+ import android.view.LayoutInflater;
+ import android.view.View;
+@@ -397,7 +398,8 @@ final class NavigationBarController implements Window.DecorCallback,
+         }
+ 
+         final boolean imeDrawsImeNavBar =
+-                (navButtonFlags & InputMethodNavButtonFlags.IME_DRAWS_IME_NAV_BAR) != 0;
++                (navButtonFlags & InputMethodNavButtonFlags.IME_DRAWS_IME_NAV_BAR) != 0
++                        && !shouldHideImeNavBar();
+         final boolean shouldShowImeSwitcherWhenImeIsShown =
+                 (navButtonFlags & InputMethodNavButtonFlags.SHOW_IME_SWITCHER_WHEN_IME_IS_SHOWN)
+                         != 0;
+@@ -520,6 +522,11 @@ final class NavigationBarController implements Window.DecorCallback,
+      *
+      * @param imeDrawsImeNavBar whether the IME should show the IME navigation bar.
+      */
++    private boolean shouldHideImeNavBar() {
++        return Settings.Secure.getInt(mService.getContentResolver(),
++                Settings.Secure.HIDE_IME_NAV_BUTTONS, 0) != 0;
++    }
++
+     private int getImeCaptionBarHeight(boolean imeDrawsImeNavBar) {
+         return imeDrawsImeNavBar
+                 ? mService.getResources().getDimensionPixelSize(
+diff --git a/core/java/android/provider/Settings.java b/core/java/android/provider/Settings.java
+index 36e2193cec11..2186d78bb745 100644
+--- a/core/java/android/provider/Settings.java
++++ b/core/java/android/provider/Settings.java
+@@ -13664,6 +13664,14 @@ public final class Settings {
+          */
+         public static final String DISABLE_SECURE_WINDOWS = "disable_secure_windows";
+ 
++        /**
++         * Whether to hide the navigation bar buttons that the IME and the system draw while
++         * the keyboard is visible.
++         *
++         * @hide
++         */
++        public static final String HIDE_IME_NAV_BUTTONS = "hide_ime_nav_buttons";
++
+         /**
+          * Controls if the adaptive authentication feature should be disabled, which
+          * will attempt to lock the device after a number of consecutive authentication
+diff --git a/data/etc/com.android.launcher3.xml b/data/etc/com.android.launcher3.xml
+index 47e2e3844bb9..4f5ee6b9bbbc 100644
+--- a/data/etc/com.android.launcher3.xml
++++ b/data/etc/com.android.launcher3.xml
+@@ -21,6 +21,7 @@
+         <permission name="android.permission.CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS"/>
+         <permission name="android.permission.GET_ACCOUNTS_PRIVILEGED"/>
+         <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
++        <permission name="android.permission.FORCE_STOP_PACKAGES"/>
+         <permission name="android.permission.BROADCAST_CLOSE_SYSTEM_DIALOGS"/>
+         <permission name="android.permission.START_TASKS_FROM_RECENTS"/>
+         <permission name="android.permission.STATUS_BAR"/>
+diff --git a/packages/SystemUI/src/com/android/systemui/flashlight/data/repository/FlashlightRepository.kt b/packages/SystemUI/src/com/android/systemui/flashlight/data/repository/FlashlightRepository.kt
+index 87d050f192c8..de741291db3a 100644
+--- a/packages/SystemUI/src/com/android/systemui/flashlight/data/repository/FlashlightRepository.kt
++++ b/packages/SystemUI/src/com/android/systemui/flashlight/data/repository/FlashlightRepository.kt
+@@ -21,6 +21,8 @@ import android.hardware.camera2.CameraAccessException
+ import android.hardware.camera2.CameraCharacteristics
+ import android.hardware.camera2.CameraManager
+ import android.hardware.camera2.CameraManager.TorchCallback
++import android.os.Build
++import android.os.SystemProperties
+ import android.provider.Settings
+ import com.android.systemui.CoreStartable
+ import com.android.systemui.dagger.SysUISingleton
+@@ -105,6 +107,7 @@ constructor(
+                 val cameraId: String,
+                 val defaultLevel: Int?,
+                 val maxLevel: Int?,
++                val useSysfs: Boolean = false,
+             ) : Supported {
+                 val hasAdjustableLevels: Boolean =
+                     defaultLevel != null && maxLevel != null && maxLevel > BASE_TORCH_LEVEL
+@@ -114,6 +117,18 @@ constructor(
+ 
+     private val flashlightInfo = MutableStateFlow<FlashlightInfo>(FlashlightInfo.NotSupported)
+ 
++    /** True only while a torch turned on by this repository still needs its level applied. */
++    private val applyLevelOnTorchOn = AtomicBoolean(false)
++
++    /**
++     * The QTI flash LED nodes are root-only, so this device exposes torch brightness through
++     * an init property trigger that writes them from the init process.
++     */
++    private val sysfsTorchAvailable: Boolean by lazy {
++        Build.DEVICE.startsWith("mumba")
++    }
++
++
+     private var canAttemptReconnect = AtomicBoolean(true)
+ 
+     private var _deviceSupportsFlashlight = false
+@@ -206,12 +221,25 @@ constructor(
+                     lensFacing == CameraCharacteristics.LENS_FACING_BACK
+ 
+             if (backFlashlightAvailable) {
+-                val default: Int? = cc.get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL)
+-                val max: Int? = cc.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL)
++                val useSysfs = sysfsTorchAvailable
++                val default: Int? =
++                    if (useSysfs) {
++                        SYSFS_DEFAULT_LEVEL
++                    } else {
++                        cc.get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL)
++                    }
++                val max: Int? =
++                    if (useSysfs) {
++                        SYSFS_MAX_LEVEL
++                    } else {
++                        cc.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL)
++                    }
+                 if (default != null) {
+                     defaultEnabledLevelForUser[currentUserId] = default
+                 }
+-                flashlightInfo.emit(FlashlightInfo.Supported.LoadedSuccessfully(id, default, max))
++                flashlightInfo.emit(
++                    FlashlightInfo.Supported.LoadedSuccessfully(id, default, max, useSysfs)
++                )
+             }
+ 
+             backFlashlightAvailable
+@@ -240,16 +268,30 @@ constructor(
+                     if (currentFlashlightInfo is FlashlightInfo.Supported.LoadedSuccessfully)
+                         if (camId == currentFlashlightInfo.cameraId) {
+                             if (currentFlashlightInfo.hasAdjustableLevels) {
++                                val level =
++                                    if (currentFlashlightInfo.useSysfs) {
++                                        defaultEnabledLevelForUser.getOrPut(currentUserId) {
++                                            currentFlashlightInfo.defaultLevel
++                                                ?: SYSFS_DEFAULT_LEVEL
++                                        }.coerceAtLeast(MIN_TORCH_LEVEL)
++                                    } else if (enabled) {
++                                        cameraManager.getTorchStrengthLevel(camId)
++                                    } else {
++                                        defaultEnabledLevelForUser.getOrPut(currentUserId) {
++                                            initialDefaultLevel
++                                        }
++                                    }
++                                if (!enabled) {
++                                    applyLevelOnTorchOn.set(false)
++                                } else if (currentFlashlightInfo.useSysfs &&
++                                    applyLevelOnTorchOn.compareAndSet(true, false)
++                                ) {
++                                    setSysfsTorch(true, level)
++                                }
+                                 trySend(
+                                     FlashlightModel.Available.Level(
+                                         enabled,
+-                                        if (enabled) {
+-                                            cameraManager.getTorchStrengthLevel(camId)
+-                                        } else {
+-                                            defaultEnabledLevelForUser.getOrPut(currentUserId) {
+-                                                initialDefaultLevel
+-                                            }
+-                                        },
++                                        level,
+                                         currentFlashlightInfo.maxLevel!!, // b/c hasAdjustableLevels
+                                     )
+                                 )
+@@ -350,6 +392,32 @@ constructor(
+ 
+     override fun setEnabled(enabled: Boolean) {
+         bgScope.launch {
++            val currentInfo = flashlightInfo.value
++            if (currentInfo is FlashlightInfo.Supported.LoadedSuccessfully &&
++                currentInfo.useSysfs
++            ) {
++                val level = defaultEnabledLevelForUser.getOrPut(currentUserId) {
++                    currentInfo.defaultLevel ?: SYSFS_DEFAULT_LEVEL
++                }.coerceAtLeast(MIN_TORCH_LEVEL)
++                val wasEnabled =
++                    (state.value as? FlashlightModel.Available.Level)?.enabled == true
++                try {
++                    // Keep the camera HAL as the torch owner so the Motorola chop gesture and
++                    // the camera app stay in sync. The LED current is adjusted once the HAL
++                    // reports that the torch is actually on.
++                    applyLevelOnTorchOn.set(enabled)
++                    cameraManager.setTorchMode(currentInfo.cameraId, enabled)
++                    if (enabled && wasEnabled) {
++                        // The HAL may not emit a callback when the torch was already on.
++                        applyLevelOnTorchOn.set(false)
++                        setSysfsTorch(true, level)
++                    }
++                } catch (e: CameraAccessException) {
++                    applyLevelOnTorchOn.set(false)
++                    logger.w("Error trying to setEnabled to $enabled: ${e.message}")
++                }
++                return@launch
++            }
+             if (!connectToCameraLoadFlashlightInfo()) {
+                 logger.w("Could not connect to a flashlight")
+                 return@launch
+@@ -391,6 +459,35 @@ constructor(
+ 
+     private fun setLevel(level: Int, persist: Boolean) {
+         bgScope.launch {
++            val sysfsInfo = flashlightInfo.value
++            if (sysfsInfo is FlashlightInfo.Supported.LoadedSuccessfully &&
++                sysfsInfo.useSysfs
++            ) {
++                val maxLevel = sysfsInfo.maxLevel ?: SYSFS_MAX_LEVEL
++                val safeLevel = level.coerceIn(0, maxLevel)
++                val enabled =
++                    (state.value as? FlashlightModel.Available.Level)?.enabled == true
++                if (safeLevel == 0) {
++                    // The minimum slider position turns the torch off.
++                    if (persist) {
++                        defaultEnabledLevelForUser[currentUserId] = MIN_TORCH_LEVEL
++                    }
++                    if (enabled) {
++                        setEnabled(false)
++                    }
++                    return@launch
++                }
++                if (persist) {
++                    defaultEnabledLevelForUser[currentUserId] = safeLevel
++                }
++                if (!enabled) {
++                    // Increasing the slider from the minimum turns the torch back on.
++                    setEnabled(true)
++                } else {
++                    setSysfsTorch(true, safeLevel)
++                }
++                return@launch
++            }
+             if (!connectToCameraLoadFlashlightInfo()) {
+                 logger.w("Could not connect to a flashlight")
+                 return@launch
+@@ -440,6 +537,28 @@ constructor(
+ 
+     private companion object {
+         private const val BASE_TORCH_LEVEL = 1
++
++        // QTI flash LED nodes. The camera HAL on this device only advertises a single torch
++        // strength level, so the LED driver is used directly for adjustable brightness.
++        private const val TORCH_PROPERTY = "sys.mumba.torch"
++        private const val SYSFS_LEVEL_STEP_MA = 20
++        private const val MIN_TORCH_LEVEL = 1
++        private const val SYSFS_MAX_LEVEL = 10
++        private const val SYSFS_DEFAULT_LEVEL = 4 // 80 mA
++
++        private fun setSysfsTorch(enabled: Boolean, level: Int) {
++            if (!enabled) {
++                // Turning off is left entirely to the camera HAL.
++                return
++            }
++            val currentMa = level * SYSFS_LEVEL_STEP_MA
++            try {
++                SystemProperties.set(TORCH_PROPERTY, currentMa.toString())
++            } catch (e: Exception) {
++                // Ignore; the property is written by SystemUI and consumed by init.
++            }
++        }
++
+         private val RECONNECT_COOLDOWN = 30.seconds
+         private val RECONNECT_TIMEOUT = 2.seconds
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/flashlight/flags/FlashlightStrength.kt b/packages/SystemUI/src/com/android/systemui/flashlight/flags/FlashlightStrength.kt
+index 328678c70f12..ade2dea928a0 100644
+--- a/packages/SystemUI/src/com/android/systemui/flashlight/flags/FlashlightStrength.kt
++++ b/packages/SystemUI/src/com/android/systemui/flashlight/flags/FlashlightStrength.kt
+@@ -33,7 +33,7 @@ object FlashlightStrength {
+     /** Is the refactor enabled */
+     @JvmStatic
+     inline val isEnabled
+-        get() = Flags.flashlightStrength()
++        get() = true
+ 
+     /**
+      * Called to ensure code is only run when the flag is enabled. This protects users from the
+diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/views/NavigationBarView.java b/packages/SystemUI/src/com/android/systemui/navigationbar/views/NavigationBarView.java
+index 021d8c5aa43e..ac67040a4317 100644
+--- a/packages/SystemUI/src/com/android/systemui/navigationbar/views/NavigationBarView.java
++++ b/packages/SystemUI/src/com/android/systemui/navigationbar/views/NavigationBarView.java
+@@ -60,6 +60,8 @@ import android.widget.FrameLayout;
+ 
+ import androidx.annotation.Nullable;
+ 
++import android.provider.Settings;
++
+ import com.android.app.animation.Interpolators;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.settingslib.Utils;
+@@ -606,6 +608,9 @@ public class NavigationBarView extends FrameLayout {
+         // carmode, respectively. Recents are not available in CarMode in nav bar so change
+         // to recent icon is not required.
+         final boolean isBackDismissIme = (mNavbarFlags & NAVBAR_BACK_DISMISS_IME) != 0;
++        final boolean hideImeNavButtons = Settings.Secure.getInt(
++                getContext().getContentResolver(),
++                Settings.Secure.HIDE_IME_NAV_BUTTONS, 0) != 0;
+         KeyButtonDrawable backIcon = mBackIcon;
+         orientBackButton(backIcon);
+         KeyButtonDrawable homeIcon = mHomeDefaultIcon;
+@@ -621,6 +626,7 @@ public class NavigationBarView extends FrameLayout {
+         // the appearance.
+         final boolean isImeSwitcherButtonVisible =
+                 (mNavbarFlags & NAVBAR_IME_SWITCHER_BUTTON_VISIBLE) != 0
++                        && !hideImeNavButtons
+                         && !isImeRenderingNavButtons();
+         mContextualButtonGroup.setButtonVisibility(R.id.ime_switcher, isImeSwitcherButtonVisible);
+ 
+@@ -638,6 +644,7 @@ public class NavigationBarView extends FrameLayout {
+ 
+         boolean disableBack = !isBackDismissIme && (mEdgeBackGestureHandler.isHandlingGestures()
+                 || ((mDisabledFlags & View.STATUS_BAR_DISABLE_BACK) != 0))
++                || (hideImeNavButtons && isBackDismissIme)
+                 || isImeRenderingNavButtons();
+ 
+         // When screen pinning, don't hide back and home when connected service or back and
+diff --git a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+index b14448356585..7923da4ac4da 100644
+--- a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
++++ b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+@@ -27,6 +27,8 @@ import static com.android.server.display.DisplayDeviceConfig.DEFAULT_LOW_REFRESH
+ import android.annotation.IntegerRes;
+ import android.annotation.NonNull;
+ import android.annotation.Nullable;
++import android.app.ActivityManager;
++import android.app.TaskStackListener;
+ import android.content.ContentResolver;
+ import android.content.Context;
+ import android.content.res.Resources;
+@@ -57,6 +59,7 @@ import android.provider.DeviceConfig;
+ import android.provider.DeviceConfigInterface;
+ import android.provider.Settings;
+ import android.sysprop.SurfaceFlingerProperties;
++import android.util.ArrayMap;
+ import android.util.IndentingPrintWriter;
+ import android.util.Pair;
+ import android.util.Slog;
+@@ -88,6 +91,9 @@ import com.android.server.display.utils.DeviceConfigParsingUtils;
+ import com.android.server.display.utils.SensorUtils;
+ import com.android.server.sensors.SensorManagerInternal;
+ import com.android.server.statusbar.StatusBarManagerInternal;
++import com.android.server.wm.ActivityTaskManagerInternal;
++
++import lineageos.providers.LineageSettings;
+ 
+ import java.io.PrintWriter;
+ import java.text.SimpleDateFormat;
+@@ -959,6 +965,11 @@ public class DisplayModeDirector {
+                 Settings.Global.getUriFor(Settings.Global.LOW_POWER_MODE);
+         private final Uri mMatchContentFrameRateSetting =
+                 Settings.Secure.getUriFor(Settings.Secure.MATCH_CONTENT_FRAME_RATE);
++        private final Uri mAppRefreshRateSetting =
++                LineageSettings.Secure.getUriFor(LineageSettings.Secure.APP_REFRESH_RATE);
++        // Map of package name to {minimum refresh rate, maximum refresh rate}.
++        private final ArrayMap<String, float[]> mAppRefreshRates = new ArrayMap<>();
++        private String mTopPackage;
+ 
+         private final boolean mPeakRefreshRatePhysicalLimitEnabled;
+ 
+@@ -1028,6 +1039,10 @@ public class DisplayModeDirector {
+                     UserHandle.USER_ALL);
+             cr.registerContentObserver(mMatchContentFrameRateSetting,
+                     /* notifyDescendants= */ false, this, UserHandle.USER_ALL);
++            cr.registerContentObserver(mAppRefreshRateSetting,
++                    /* notifyDescendants= */ false, this, UserHandle.USER_ALL);
++            parseAppRefreshRates();
++            registerTopPackageListener();
+             mInjector.registerDisplayListener(mDisplayListener, mHandler);
+ 
+             float deviceConfigDefaultPeakRefresh =
+@@ -1072,6 +1087,9 @@ public class DisplayModeDirector {
+                     updateLowPowerModeSettingLocked();
+                 } else if (mMatchContentFrameRateSetting.equals(uri)) {
+                     updateModeSwitchingTypeSettingLocked();
++                } else if (mAppRefreshRateSetting.equals(uri)) {
++                    parseAppRefreshRates();
++                    updateRefreshRateSettingLocked();
+                 }
+             }
+         }
+@@ -1107,6 +1125,64 @@ public class DisplayModeDirector {
+             mDefaultPeakRefreshRate = defaultPeakRefreshRate;
+         }
+ 
++        private void parseAppRefreshRates() {
++            final String raw = LineageSettings.Secure.getStringForUser(
++                    mContext.getContentResolver(),
++                    LineageSettings.Secure.APP_REFRESH_RATE, UserHandle.USER_CURRENT);
++            synchronized (mLock) {
++                mAppRefreshRates.clear();
++                if (raw != null) {
++                    for (String entry : raw.split("\\|")) {
++                        final int separator = entry.indexOf('=');
++                        if (separator <= 0 || separator == entry.length() - 1) {
++                            continue;
++                        }
++                        final String packageName = entry.substring(0, separator);
++                        final String[] rates = entry.substring(separator + 1).split(":");
++                        try {
++                            final float[] value = new float[2];
++                            if (rates.length == 2) {
++                                value[0] = Float.parseFloat(rates[0]);
++                                value[1] = Float.parseFloat(rates[1]);
++                            } else if (rates.length == 1) {
++                                value[1] = Float.parseFloat(rates[0]);
++                            } else {
++                                continue;
++                            }
++                            if (value[0] > 0f || value[1] > 0f) {
++                                mAppRefreshRates.put(packageName, value);
++                            }
++                        } catch (NumberFormatException ignored) {
++                            // Skip malformed entries.
++                        }
++                    }
++                }
++            }
++        }
++
++        private void registerTopPackageListener() {
++            final ActivityTaskManagerInternal atm =
++                    LocalServices.getService(ActivityTaskManagerInternal.class);
++            if (atm == null) {
++                return;
++            }
++            atm.registerTaskStackListener(new TaskStackListener() {
++                @Override
++                public void onTaskMovedToFront(ActivityManager.RunningTaskInfo taskInfo) {
++                    final android.content.ComponentName top = taskInfo.topActivity != null
++                            ? taskInfo.topActivity : taskInfo.baseActivity;
++                    final String packageName = top != null ? top.getPackageName() : null;
++                    synchronized (mLock) {
++                        if (Objects.equals(packageName, mTopPackage)) {
++                            return;
++                        }
++                        mTopPackage = packageName;
++                        updateRefreshRateSettingLocked();
++                    }
++                }
++            });
++        }
++
+         @GuardedBy("mLock")
+         private void updateLowPowerModeSettingLocked() {
+             mIsLowPower = Settings.Global.getInt(mContext.getContentResolver(),
+@@ -1181,6 +1257,24 @@ public class DisplayModeDirector {
+                 peakRefreshRate = highestRefreshRate;
+             }
+ 
++            final float[] appRefreshRates =
++                    mTopPackage == null ? null : mAppRefreshRates.get(mTopPackage);
++            if (appRefreshRates != null) {
++                final float appMinRefreshRate = appRefreshRates[0];
++                final float appMaxRefreshRate = appRefreshRates[1];
++                if (appMaxRefreshRate > 0f) {
++                    peakRefreshRate = peakRefreshRate > 0f
++                            ? Math.min(peakRefreshRate, appMaxRefreshRate)
++                            : appMaxRefreshRate;
++                }
++                if (appMinRefreshRate > 0f) {
++                    minRefreshRate = Math.max(minRefreshRate, appMinRefreshRate);
++                }
++                if (peakRefreshRate > 0f && minRefreshRate > peakRefreshRate) {
++                    minRefreshRate = peakRefreshRate;
++                }
++            }
++
+             updateRefreshRateSettingLocked(minRefreshRate, peakRefreshRate, mDefaultRefreshRate,
+                     displayId);
+         }
+diff --git a/services/core/java/com/android/server/wm/WindowManagerService.java b/services/core/java/com/android/server/wm/WindowManagerService.java
+index c4fd7cad4f8a..3ffaa4ff1f98 100644
+--- a/services/core/java/com/android/server/wm/WindowManagerService.java
++++ b/services/core/java/com/android/server/wm/WindowManagerService.java
+@@ -235,6 +235,8 @@ import android.os.SystemProperties;
+ import android.os.SystemService;
+ import android.os.Trace;
+ import android.os.UserHandle;
++
++import lineageos.providers.LineageSettings;
+ import android.permission.PermissionManager;
+ import android.provider.DeviceConfigInterface;
+ import android.provider.Settings;
+@@ -834,7 +836,8 @@ public class WindowManagerService extends IWindowManager.Stub
+         private final Uri mImmersiveModeConfirmationsUri =
+                 Settings.Secure.getUriFor(Settings.Secure.IMMERSIVE_MODE_CONFIRMATIONS);
+         private final Uri mDisableSecureWindowsUri =
+-                Settings.Secure.getUriFor(Settings.Secure.DISABLE_SECURE_WINDOWS);
++                LineageSettings.Secure.getUriFor(
++                        LineageSettings.Secure.SCREENSHOT_SECURE_WINDOWS);
+         private final Uri mMagnifyImeEnabledUri = Settings.Secure.getUriFor(
+                 Settings.Secure.ACCESSIBILITY_MAGNIFICATION_MAGNIFY_NAV_AND_IME);
+         private final Uri mPolicyControlUri =
+@@ -1051,17 +1054,10 @@ public class WindowManagerService extends IWindowManager.Stub
+         }
+ 
+         void updateDisableSecureWindows() {
+-            if (!SystemProperties.getBoolean(SYSTEM_DEBUGGABLE, false)) {
+-                return;
+-            }
+-
+-            boolean disableSecureWindows;
+-            try {
+-                disableSecureWindows = Settings.Secure.getIntForUser(mContext.getContentResolver(),
+-                        Settings.Secure.DISABLE_SECURE_WINDOWS, 0) != 0;
+-            } catch (Settings.SettingNotFoundException e) {
+-                disableSecureWindows = false;
+-            }
++            final boolean disableSecureWindows = LineageSettings.Secure.getIntForUser(
++                    mContext.getContentResolver(),
++                    LineageSettings.Secure.SCREENSHOT_SECURE_WINDOWS, 0,
++                    UserHandle.USER_CURRENT) != 0;
+             if (mDisableSecureWindows == disableSecureWindows) {
+                 return;
+             }

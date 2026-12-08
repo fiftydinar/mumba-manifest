@@ -1,0 +1,14 @@
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index 92dcdd013..01367a16b 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -1391,3 +1391,9 @@ on property:sys.snapshotctl.map=requested
+ on property:sys.snapshotctl.unmap=requested
+     exec - root root system -- /system/bin/snapshotctl unmap
+     setprop sys.snapshotctl.unmap "finished"
++
++# mumba: torch brightness requested by SystemUI. The LED nodes are root-only, so
++# init applies the requested current (in mA) and relatches the flash switch.
++on property:sys.mumba.torch=*
++    write /sys/devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-05/c42d000.qcom,spmi:qcom,pm6150l@5:qcom,leds@d300/leds/led:torch_0/brightness ${sys.mumba.torch}
++    write /sys/devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-05/c42d000.qcom,spmi:qcom,pm6150l@5:qcom,leds@d300/leds/led:torch_1/brightness ${sys.mumba.torch}

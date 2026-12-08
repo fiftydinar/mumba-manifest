@@ -1,0 +1,25 @@
+diff --git a/drivers/leds/leds-qpnp-flash-v2.c b/drivers/leds/leds-qpnp-flash-v2.c
+index 60aa65af745c..785ace3463dd 100644
+--- a/drivers/leds/leds-qpnp-flash-v2.c
++++ b/drivers/leds/leds-qpnp-flash-v2.c
+@@ -1492,8 +1492,19 @@ static void qpnp_flash_led_node_set(struct flash_node_data *fnode, int value)
+ 	fnode->cdev.brightness = prgm_current_ma;
+ 	fnode->current_reg_val = get_current_reg_code(prgm_current_ma,
+ 					fnode->ires_ua);
+-	if (prgm_current_ma)
++	if (prgm_current_ma) {
+ 		fnode->led_on = true;
++		/*
++		 * Dynamic torch brightness: when the LED is already on (for example while
++		 * the camera HAL owns the torch), latch the new current immediately instead
++		 * of waiting for the switch to be toggled.
++		 */
++		if (fnode->type == FLASH_LED_TYPE_TORCH) {
++			qpnp_flash_led_masked_write(led,
++				FLASH_LED_REG_TGR_CURRENT(led->base + fnode->id),
++				FLASH_LED_CURRENT_MASK, fnode->current_reg_val);
++		}
++	}
+ 
+ 	if (led->pmic_type != PMI632 &&
+ 	       led->pdata->chgr_mitigation_sel == FLASH_SW_CHARGER_MITIGATION) {
