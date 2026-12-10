@@ -161,11 +161,20 @@ bash publish_release.sh "mumba-23.2-YYYYMMDD" \
 # GApps
 VARIANT=gapps bash publish_release.sh "mumba-23.2-gapps-YYYYMMDD" \
   "$SRC/out-gapps/target/product/mumba/release-signed"
+
+# hotfix for an already published date
+bash publish_release.sh "mumba-23.2-YYYYMMDD-hotfix" \
+  "$SRC/out-vanilla/target/product/mumba/release-signed"
+VARIANT=gapps bash publish_release.sh "mumba-23.2-gapps-YYYYMMDD-hotfix" \
+  "$SRC/out-gapps/target/product/mumba/release-signed"
 ```
 
 Both commands accept optional release notes and a matching recovery image as
 the third and fourth arguments. The releases appear in the XDA thread download
-links; both variants must use distinct tags.
+links; both variants must use distinct tags. A hotfix reuses the original
+`YYYYMMDD` date and appends `-hotfix` (before `-hotfix` for GApps), and its
+release notes start with a **Hotfix (YYYY.MM.DD)** section describing only the
+regressions fixed in that build.
 
 The script validates that the target-files package is a `user` build for mumba,
 that its version matches the selected variant, and that it matches the signed
