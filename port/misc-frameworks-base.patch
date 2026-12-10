@@ -1,5 +1,5 @@
 diff --git a/core/java/android/inputmethodservice/NavigationBarController.java b/core/java/android/inputmethodservice/NavigationBarController.java
-index b7e6b6152172..d024a8e2bff5 100644
+index b7e6b6152172..710e267baa5e 100644
 --- a/core/java/android/inputmethodservice/NavigationBarController.java
 +++ b/core/java/android/inputmethodservice/NavigationBarController.java
 @@ -32,6 +32,7 @@ import android.graphics.Rect;
@@ -20,23 +20,28 @@ index b7e6b6152172..d024a8e2bff5 100644
          final boolean shouldShowImeSwitcherWhenImeIsShown =
                  (navButtonFlags & InputMethodNavButtonFlags.SHOW_IME_SWITCHER_WHEN_IME_IS_SHOWN)
                          != 0;
-@@ -520,6 +522,11 @@ final class NavigationBarController implements Window.DecorCallback,
+@@ -520,6 +522,16 @@ final class NavigationBarController implements Window.DecorCallback,
       *
       * @param imeDrawsImeNavBar whether the IME should show the IME navigation bar.
       */
 +    private boolean shouldHideImeNavBar() {
-+        return Settings.Secure.getInt(mService.getContentResolver(),
-+                Settings.Secure.HIDE_IME_NAV_BUTTONS, 0) != 0;
++        try {
++            return Settings.Secure.getInt(mService.getContentResolver(),
++                    Settings.Secure.HIDE_IME_NAV_BUTTONS, 0) != 0;
++        } catch (SecurityException e) {
++            // Third-party IME processes may not be allowed to read this setting.
++            return false;
++        }
 +    }
 +
      private int getImeCaptionBarHeight(boolean imeDrawsImeNavBar) {
          return imeDrawsImeNavBar
                  ? mService.getResources().getDimensionPixelSize(
 diff --git a/core/java/android/provider/Settings.java b/core/java/android/provider/Settings.java
-index 36e2193cec11..2186d78bb745 100644
+index 36e2193cec11..ea6d2a1e7734 100644
 --- a/core/java/android/provider/Settings.java
 +++ b/core/java/android/provider/Settings.java
-@@ -13664,6 +13664,14 @@ public final class Settings {
+@@ -13664,6 +13664,15 @@ public final class Settings {
           */
          public static final String DISABLE_SECURE_WINDOWS = "disable_secure_windows";
  
@@ -46,6 +51,7 @@ index 36e2193cec11..2186d78bb745 100644
 +         *
 +         * @hide
 +         */
++        @Readable
 +        public static final String HIDE_IME_NAV_BUTTONS = "hide_ime_nav_buttons";
 +
          /**
@@ -320,6 +326,50 @@ index 021d8c5aa43e..ac67040a4317 100644
                  || isImeRenderingNavButtons();
  
          // When screen pinning, don't hide back and home when connected service or back and
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/FlashlightTileWithLevel.kt b/packages/SystemUI/src/com/android/systemui/qs/tiles/FlashlightTileWithLevel.kt
+index d95090ffae94..d9714fc5b569 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/tiles/FlashlightTileWithLevel.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/tiles/FlashlightTileWithLevel.kt
+@@ -97,10 +97,16 @@ constructor(
+ 
+     override fun newTileState(): BooleanState {
+         val state = BooleanState()
+-        state.handlesLongClick = false
++        state.handlesLongClick = true
+         return state
+     }
+ 
++    // Allow the brightness dialog to be opened from the keyguard as well. The default
++    // implementation filters long presses through the falsing manager.
++    override fun longClick(expandable: Expandable?) {
++        handleLongClick(expandable)
++    }
++
+     override fun handleUserSwitch(newUserId: Int) {}
+ 
+     override fun isAvailable(): Boolean = dataInteractor.isAvailable()
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt
+index 9ad7bc01bdbb..8d8690208b53 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt
+@@ -71,7 +71,16 @@ constructor(
+                         flashlightInteractor.get().setEnabled(!data.enabled)
+                     }
+                 }
+-                is QSTileUserAction.LongClick -> {}
++                is QSTileUserAction.LongClick -> {
++                    if (
++                        FlashlightStrength.isEnabled &&
++                            !ActivityManager.isUserAMonkey() &&
++                            data is FlashlightModel.Available.Level
++                    ) {
++                        flashlightInteractor.get().setEnabled(true)
++                        flashlightDialogDelegate.get().showDialog(input.action.expandable)
++                    }
++                }
+             }
+         }
+ }
 diff --git a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
 index b14448356585..7923da4ac4da 100644
 --- a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java

@@ -143,20 +143,27 @@ index c5a1420c39..99e73518c5 100644
          android:key="pref_desktop_show_labels"
          android:title="@string/desktop_show_labels"
 diff --git a/src/com/android/launcher3/DeviceProfile.java b/src/com/android/launcher3/DeviceProfile.java
-index ce25f40ce6..db65d8bb5d 100644
+index ce25f40ce6..7f979e6bc8 100644
 --- a/src/com/android/launcher3/DeviceProfile.java
 +++ b/src/com/android/launcher3/DeviceProfile.java
-@@ -399,6 +399,9 @@ public class DeviceProfile {
+@@ -399,6 +399,16 @@ public class DeviceProfile {
              } else {
                  hotseatBarBottomSpacePx = hotseatBarBottomSpace;
              }
-+            if (!LauncherPrefs.get(context).get(LauncherPrefs.HOTSEAT_BOTTOM_SPACE)) {
++            boolean reserveHotseatBottomSpace = true;
++            try {
++                reserveHotseatBottomSpace =
++                        LauncherPrefs.get(context).get(LauncherPrefs.HOTSEAT_BOTTOM_SPACE);
++            } catch (IllegalStateException e) {
++                // Encrypted preferences are unavailable before the user unlocks.
++            }
++            if (!reserveHotseatBottomSpace) {
 +                hotseatBarBottomSpacePx = 0;
 +            }
          }
  
          if (mIsResponsiveGrid) {
-@@ -689,6 +692,9 @@ public class DeviceProfile {
+@@ -689,6 +699,9 @@ public class DeviceProfile {
                      + getHotseatProfile().getQsbVisualHeight()
                      + hotseatBarBottomSpacePx;
          }
@@ -167,7 +174,7 @@ index ce25f40ce6..db65d8bb5d 100644
  
      /**
 diff --git a/src/com/android/launcher3/InvariantDeviceProfile.java b/src/com/android/launcher3/InvariantDeviceProfile.java
-index b1e32f450d..03c3bf074a 100644
+index b1e32f450d..935d9d6fa7 100644
 --- a/src/com/android/launcher3/InvariantDeviceProfile.java
 +++ b/src/com/android/launcher3/InvariantDeviceProfile.java
 @@ -26,6 +26,8 @@ import static com.android.launcher3.LauncherPrefs.DRAWER_OPEN_KEYBOARD;
@@ -179,7 +186,7 @@ index b1e32f450d..03c3bf074a 100644
  import static com.android.launcher3.LauncherPrefs.NON_FIXED_LANDSCAPE_GRID_NAME;
  import static com.android.launcher3.LauncherPrefs.SHOW_DESKTOP_LABELS;
  import static com.android.launcher3.LauncherPrefs.SHOW_DRAWER_LABELS;
-@@ -326,13 +328,17 @@ public class InvariantDeviceProfile {
+@@ -326,13 +328,21 @@ public class InvariantDeviceProfile {
              } else if (ALLAPPS_THEMED_ICONS.getSharedPrefKey().equals(key) ||
                      DRAWER_OPEN_KEYBOARD.getSharedPrefKey().equals(key) ||
                      SHOW_DESKTOP_LABELS.getSharedPrefKey().equals(key) ||
@@ -191,16 +198,21 @@ index b1e32f450d..03c3bf074a 100644
              }
          };
 -        prefs.addListener(prefListener, FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE);
-+        prefs.addListener(prefListener, FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE,
-+                ICON_SIZE_SCALE, HOTSEAT_BOTTOM_SPACE);
-         lifeCycle.addCloseable(() -> prefs.removeListener(prefListener,
+-        lifeCycle.addCloseable(() -> prefs.removeListener(prefListener,
 -                FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE));
-+                FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE,
-+                ICON_SIZE_SCALE, HOTSEAT_BOTTOM_SPACE));
++        try {
++            prefs.addListener(prefListener, FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE,
++                    ICON_SIZE_SCALE, HOTSEAT_BOTTOM_SPACE);
++            lifeCycle.addCloseable(() -> prefs.removeListener(prefListener,
++                    FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE,
++                    ICON_SIZE_SCALE, HOTSEAT_BOTTOM_SPACE));
++        } catch (IllegalStateException e) {
++            // Encrypted preferences are unavailable before the user unlocks.
++        }
  
          SimpleBroadcastReceiver localeReceiver = new SimpleBroadcastReceiver(context,
                  mMainExecutor, i -> onConfigChanged());
-@@ -433,7 +439,7 @@ public class InvariantDeviceProfile {
+@@ -433,7 +443,7 @@ public class InvariantDeviceProfile {
  
          inlineNavButtonsEndSpacing = closestProfile.inlineNavButtonsEndSpacing;
  
@@ -209,7 +221,7 @@ index b1e32f450d..03c3bf074a 100644
          float maxIconSize = iconSize[0];
          for (int i = 1; i < iconSize.length; i++) {
              maxIconSize = Math.max(maxIconSize, iconSize[i]);
-@@ -442,7 +448,7 @@ public class InvariantDeviceProfile {
+@@ -442,7 +452,7 @@ public class InvariantDeviceProfile {
  
          fillResIconDpi = getLauncherIconDensity(iconBitmapSize);
  
@@ -218,7 +230,7 @@ index b1e32f450d..03c3bf074a 100644
  
          minCellSize = displayOption.minCellSize;
  
-@@ -465,12 +471,12 @@ public class InvariantDeviceProfile {
+@@ -465,12 +475,12 @@ public class InvariantDeviceProfile {
  
          allAppsCellSize = displayOption.allAppsCellSize;
          allAppsBorderSpaces = displayOption.allAppsBorderSpaces;
@@ -234,11 +246,16 @@ index b1e32f450d..03c3bf074a 100644
  
          startAlignTaskbar = displayOption.startAlignTaskbar;
  
-@@ -481,6 +487,23 @@ public class InvariantDeviceProfile {
+@@ -481,6 +491,28 @@ public class InvariantDeviceProfile {
          // Supported overrides: numRows, numColumns, iconSize
          applyPartnerDeviceProfileOverrides(context, metrics);
  
-+        final float iconScale = mPrefs.get(ICON_SIZE_SCALE) / 100f;
++        float iconScale = 1f;
++        try {
++            iconScale = mPrefs.get(ICON_SIZE_SCALE) / 100f;
++        } catch (IllegalStateException e) {
++            // Encrypted preferences are unavailable before the user unlocks.
++        }
 +        if (iconScale != 1f) {
 +            for (int i = 0; i < iconSize.length; i++) {
 +                iconSize[i] *= iconScale;
