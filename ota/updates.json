@@ -1,18 +1,18 @@
 [
   {
-    "datetime": 1794518401,
+    "datetime": 1796883793,
     "files": [
       {
         "filename": "lineage_mumba-signed-ota.zip",
         "os_patch_level": "2026-10-01",
         "os_sdk_level": 36,
-        "ota_property_files": "payload.bin:4532:1169323950,payload_properties.txt:1169328540:156,apex_info.pb:2054:1345,care_map.pb:3446:1039,metadata:69:675,metadata.pb:812:1194",
-        "sha256": "64eeaa9ff076c2cbd79107f7869f2e9988bf632b60fc5f52971a0aa2a93c68b2",
-        "size": 1169331340,
-        "url": "https://github.com/fiftydinar/mumba-manifest/releases/download/mumba-23.2-20261113/lineage_mumba-signed-ota.zip"
+        "ota_property_files": "payload.bin:4532:1170085969,payload_properties.txt:1170090559:156,apex_info.pb:2054:1345,care_map.pb:3446:1039,metadata:69:675,metadata.pb:812:1194",
+        "sha256": "24b9fe1734f27e4082ed835a8785a21cc00308b52d33f0c7f037309eafa28919",
+        "size": 1170093359,
+        "url": "https://github.com/fiftydinar/mumba-manifest/releases/download/mumba-23.2-20261210/lineage_mumba-signed-ota.zip"
       }
     ],
     "type": "UNOFFICIAL",
-    "version": "23.2-20261112-UNOFFICIAL-mumba"
+    "version": "23.2-20261210-UNOFFICIAL-mumba"
   }
 ]
