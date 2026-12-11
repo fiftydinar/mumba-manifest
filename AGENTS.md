@@ -38,8 +38,7 @@ casual request disagree, ask the maintainer instead of guessing.
    and commands.
 8. **Respect published history.** Do not amend or force-push commits that are
    already on `origin/main`. Add a new commit instead.
-9. **Reply to the maintainer in Serbian (Latin script); keep code, commit
-   messages, comments, and documentation in English.**
+9. **Keep code, commit messages, comments, and documentation in English.**
 
 ---
 
